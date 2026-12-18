@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "stock-dashboard",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server.js"],
+      "port": 4300
+    },
+    {
+      "name": "stock-dashboard-demo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server.js"],
+      "env": { "DEMO": "1", "PORT": "4301" },
+      "port": 4301
+    }
+  ]
+}

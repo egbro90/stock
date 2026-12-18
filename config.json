@@ -1,0 +1,13 @@
+{
+  "port": 4300,
+  "refreshSeconds": 10,
+  "watchlist": ["005930", "000660", "005380", "035420", "373220", "AAPL", "NVDA"],
+  "indices": ["KOSPI", "KOSDAQ"],
+  "indexNames": { "KOSPI": "코스피", "KOSDAQ": "코스닥" },
+  "rankingTypes": [
+    { "type": "MARKET_TRADING_AMOUNT", "label": "거래대금" },
+    { "type": "MARKET_TRADING_VOLUME", "label": "거래량" },
+    { "type": "TOP_GAINERS", "label": "상승률" },
+    { "type": "TOP_LOSERS", "label": "하락률" }
+  ]
+}

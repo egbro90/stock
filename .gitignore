@@ -1,0 +1,8 @@
+# 비밀값 — 절대 커밋하지 않기
+.env
+.env.*
+!.env.example
+
+node_modules/
+.DS_Store
+*.log

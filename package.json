@@ -1,0 +1,14 @@
+{
+  "name": "stock-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "토스증권 Open API로 시세를 보는 로컬 주식 대시보드 (보기 전용)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "DEMO=1 node server.js"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}

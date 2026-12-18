@@ -76,15 +76,22 @@ function quote(symbol) {
   };
 }
 
-exports.handle = async function handle(pathname, q, config) {
+exports.handle = async function handle(pathname, q, config, helpers) {
   switch (pathname) {
-    case '/api/watchlist': {
+    case '/api/quotes': {
       const s = (q.get('symbols') || '').split(',').filter(Boolean);
-      return (s.length ? s : config.watchlist).map((x) => quote(x.toUpperCase()));
+      return (s.length ? s : [config.defaultSymbol]).map((x) => quote(x.toUpperCase()));
     }
     case '/api/candles': {
       const interval = q.get('interval') === '1m' ? '1m' : '1d';
       return series((q.get('symbol') || '005930').toUpperCase(), Math.min(400, Number(q.get('count')) || 120), interval);
+    }
+    case '/api/chart': {
+      const tf = helpers.TIMEFRAMES[q.get('tf')] ? q.get('tf') : '1d';
+      const spec = helpers.TIMEFRAMES[tf];
+      if (q.get('before')) return { currency: null, candles: [], nextBefore: null }; // 예시 모드는 한 페이지만
+      const raw = series((q.get('symbol') || '005930').toUpperCase(), spec.size, spec.base);
+      return { currency: raw[0].currency, candles: helpers.aggregate(raw, tf), nextBefore: null };
     }
     case '/api/indices':
       return config.indices.map((s) => {
@@ -108,6 +115,12 @@ exports.handle = async function handle(pathname, q, config) {
       else items.sort((a, b) => b.tradingAmount - a.tradingAmount);
       items.forEach((x, i) => { x.rank = i + 1; });
       return { rankedAt: new Date().toISOString(), items };
+    }
+    case '/api/search': {
+      const key = (q.get('q') || '').toLowerCase().replace(/\s/g, '');
+      if (!key) return [];
+      return Object.keys(NAMES).filter((s) => s.toLowerCase().includes(key) || NAMES[s][0].toLowerCase().includes(key))
+        .map((s) => ({ symbol: s, name: NAMES[s][0], market: NAMES[s][1], securityType: 'STOCK' }));
     }
     case '/api/exchange-rate':
       return { baseCurrency: 'USD', quoteCurrency: 'KRW', rate: '1395.5', midRate: '1390', basisPoint: '40',

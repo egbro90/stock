@@ -211,7 +211,7 @@ async function getCandles(symbol, interval, count) {
   return out;
 }
 
-async function watchlist(symbols) {
+async function quotes(symbols) {
   const [infos, prices] = await Promise.all([
     stockInfos(symbols),
     cached('prices:' + symbols.join(','), 3000, () => toss('/api/v1/prices', { symbols: symbols.join(',') })),
@@ -313,6 +313,146 @@ async function holdings() {
   return cached('holdings', 5000, () => toss('/api/v1/holdings', null, { 'X-Tossinvest-Account': seq }));
 }
 
+/* ---------- 상세 차트: 1분봉·일봉을 받아 5·15·60분, 주·월봉으로 묶기 ---------- */
+// base: 토스 API 봉 단위, size: 한 번에 받을 원본 봉 수, minutes: 분봉 묶음 크기
+const TIMEFRAMES = {
+  '1m': { base: '1m', size: 400, minutes: 1 },
+  '5m': { base: '1m', size: 1000, minutes: 5 },
+  '15m': { base: '1m', size: 1200, minutes: 15 },
+  '60m': { base: '1m', size: 1800, minutes: 60 },
+  '1d': { base: '1d', size: 400 },
+  '1w': { base: '1d', size: 600 },
+  '1mo': { base: '1d', size: 1000 },
+};
+
+// "2026-03-25T09:32:00+09:00" → 거래소 현지 시각 그대로 쓰기 위한 오프셋(초)
+function tzOffsetSec(ts) {
+  const m = /([+-])(\d{2}):?(\d{2})$/.exec(ts);
+  if (!m) return 0;
+  return (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 3600 + Number(m[3]) * 60);
+}
+
+function weekStart(dateStr) { // 그 주 월요일 (YYYY-MM-DD)
+  const d = new Date(dateStr + 'T00:00:00Z');
+  const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day);
+  return d.toISOString().slice(0, 10);
+}
+
+// 원본 봉(최신이 앞) → 묶은 봉(오래된 것이 앞). time 은 차트용:
+// 분봉은 현지 시각 기준 초(UTC로 표시해도 현지 시각이 보이도록 오프셋을 더함), 일·주·월봉은 'YYYY-MM-DD'
+function aggregate(raw, tf) {
+  const spec = TIMEFRAMES[tf];
+  const buckets = new Map();
+  for (let i = raw.length - 1; i >= 0; i--) {
+    const c = raw[i];
+    let key;
+    if (spec.base === '1m') {
+      const start = Date.parse(c.timestamp) / 1000 - 60 + tzOffsetSec(c.timestamp); // 봉 시작(현지)
+      key = Math.floor(start / (spec.minutes * 60)) * spec.minutes * 60;
+    } else {
+      const day = c.timestamp.slice(0, 10);
+      key = tf === '1w' ? weekStart(day) : tf === '1mo' ? day.slice(0, 7) + '-01' : day;
+    }
+    const o = Number(c.openPrice), h = Number(c.highPrice), l = Number(c.lowPrice), cl = Number(c.closePrice), v = Number(c.volume);
+    const b = buckets.get(key);
+    if (!b) buckets.set(key, { time: key, open: o, high: h, low: l, close: cl, volume: v });
+    else { b.high = Math.max(b.high, h); b.low = Math.min(b.low, l); b.close = cl; b.volume += v; }
+  }
+  return Array.from(buckets.values());
+}
+
+async function chart(symbol, tf, before) {
+  const spec = TIMEFRAMES[tf];
+  const out = [];
+  let cursor = before || null;
+  let next = null;
+  while (out.length < spec.size) {
+    const params = { symbol, interval: spec.base, count: Math.min(200, spec.size - out.length) };
+    if (cursor) params.before = cursor;
+    const page = await toss('/api/v1/candles', params);
+    const list = page.candles || [];
+    out.push(...list);
+    next = page.nextBefore || null;
+    if (!next || !list.length) break;
+    cursor = next;
+  }
+  return {
+    currency: out[0] ? out[0].currency : null,
+    candles: aggregate(out, tf),
+    nextBefore: next, // 더 과거를 불러올 때 그대로 넘김 (null 이면 끝)
+  };
+}
+
+/* ---------- 종목 검색: 시장별 전체 종목 목록을 하루 1번 받아 메모리에서 검색 ---------- */
+const SEARCH_TTL = 24 * 3600 * 1000;
+let searchIndex = null; // { items: [...], builtAt }
+let searchBuilding = null;
+
+function norm(s) { return String(s || '').toLowerCase().replace(/[\s.\-&]/g, ''); }
+
+async function buildSearchIndex() {
+  const markets = config.searchMarkets || ['KOSPI', 'KOSDAQ', 'NASDAQ'];
+  const items = [];
+  for (let i = 0; i < markets.length; i++) {
+    if (i) await sleep(1100); // STOCK_ALL 그룹은 초당 1회
+    const list = await toss('/api/v1/stocks/all', { market: markets[i] });
+    (list || []).forEach((s) => {
+      if (s.securityType === 'STOCK_WARRANTS') return;
+      items.push({
+        symbol: s.symbol, name: s.name, market: markets[i], securityType: s.securityType,
+        common: s.isCommonShare !== false, _n: norm(s.name), _s: norm(s.symbol),
+      });
+    });
+  }
+  // 검색 순서용 인기도: 국내·미국 거래대금 상위 100위 (실패해도 검색은 동작)
+  const pop = {};
+  for (const mc of ['KR', 'US']) {
+    try {
+      const r = await toss('/api/v1/rankings', { type: 'MARKET_TRADING_AMOUNT', marketCountry: mc, duration: '1d', count: 100 });
+      (r.rankings || []).forEach((x) => { if (!(x.symbol in pop)) pop[x.symbol] = x.rank; });
+    } catch (e) { /* 무시 */ }
+  }
+  items.forEach((it) => { it.pop = pop[it.symbol] || 1000; });
+  return { items, builtAt: Date.now() };
+}
+
+async function getSearchIndex() {
+  if (searchIndex && Date.now() - searchIndex.builtAt < SEARCH_TTL) return searchIndex;
+  if (!searchBuilding) {
+    searchBuilding = buildSearchIndex()
+      .then((idx) => { searchIndex = idx; return idx; })
+      .finally(() => { searchBuilding = null; });
+  }
+  // 오래된 목록이 있으면 새로 받는 동안 그것으로 검색
+  return searchIndex || searchBuilding;
+}
+
+async function search(q, limit) {
+  const key = norm(q);
+  if (!key) return [];
+  const idx = await getSearchIndex();
+  const scored = [];
+  for (const it of idx.items) {
+    let score = -1;
+    if (it._s === key) score = 0;
+    else if (it._n === key) score = 1;
+    else if (it._n.startsWith(key)) score = 2;
+    else if (it._s.startsWith(key)) score = 3;
+    else if (it._n.includes(key)) score = 4;
+    if (score >= 0) scored.push([score, it]);
+  }
+  scored.sort((a, b) => a[0] - b[0]
+    || a[1].pop - b[1].pop
+    || (a[1].common ? 0 : 1) - (b[1].common ? 0 : 1)
+    || (a[1].securityType === 'STOCK' ? 0 : 1) - (b[1].securityType === 'STOCK' ? 0 : 1)
+    || a[1].name.length - b[1].name.length
+    || a[1].name.localeCompare(b[1].name, 'ko'));
+  return scored.slice(0, limit).map(([, it]) => ({
+    symbol: it.symbol, name: it.name, market: it.market, securityType: it.securityType,
+  }));
+}
+
 /* ---------- 라우터 ---------- */
 function parseSymbols(q, fallback) {
   const raw = (q || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
@@ -328,10 +468,10 @@ const routes = {
     demo: DEMO,
     hasAccountSeq: Boolean(ACCOUNT_SEQ_ENV),
     refreshSeconds: config.refreshSeconds,
-    watchlist: config.watchlist,
+    defaultSymbol: config.defaultSymbol,
     rankingTypes: config.rankingTypes,
   }),
-  '/api/watchlist': (q) => watchlist(parseSymbols(q.get('symbols'), config.watchlist)),
+  '/api/quotes': (q) => quotes(parseSymbols(q.get('symbols'), [config.defaultSymbol])),
   '/api/candles': (q) => {
     const symbol = parseSymbols(q.get('symbol'), [])[0];
     if (!symbol) throw new ApiError(400, 'invalid-request', 'symbol 값이 필요합니다.');
@@ -351,6 +491,22 @@ const routes = {
   '/api/exchange-rate': () => cached('fx', 30 * 1000,
     () => toss('/api/v1/exchange-rate', { baseCurrency: 'USD', quoteCurrency: 'KRW' })),
   '/api/holdings': () => holdings(),
+  '/api/chart': (q) => {
+    const symbol = parseSymbols(q.get('symbol'), [])[0];
+    if (!symbol) throw new ApiError(400, 'invalid-request', 'symbol 값이 필요합니다.');
+    const tf = TIMEFRAMES[q.get('tf')] ? q.get('tf') : '1d';
+    const before = q.get('before') || '';
+    if (before && !/^\d{4}-\d{2}-\d{2}T[\d:.]+([+-]\d{2}:?\d{2}|Z)$/.test(before)) {
+      throw new ApiError(400, 'invalid-request', 'before 형식이 올바르지 않습니다.');
+    }
+    const ttl = TIMEFRAMES[tf].base === '1m' ? (before ? 5 * 60 * 1000 : 10 * 1000) : (before ? 60 * 60 * 1000 : 60 * 1000);
+    return cached(['chart', symbol, tf, before].join(':'), ttl, () => chart(symbol, tf, before));
+  },
+  '/api/search': (q) => {
+    const text = (q.get('q') || '').trim().slice(0, 40);
+    const limit = Math.max(1, Math.min(30, Number(q.get('limit')) || 12));
+    return search(text, limit);
+  },
 };
 
 /* ---------- 정적 파일 ---------- */
@@ -393,7 +549,7 @@ const server = http.createServer(async (req, res) => {
       throw new ApiError(503, 'not-configured', '토스증권 Open API 키를 .env에 넣어 주세요.');
     }
     const result = DEMO && u.pathname !== '/api/status'
-      ? await demo.handle(u.pathname, u.searchParams, config)
+      ? await demo.handle(u.pathname, u.searchParams, config, { aggregate, TIMEFRAMES })
       : await handler(u.searchParams);
     sendJson(res, 200, { result });
   } catch (err) {
@@ -408,4 +564,6 @@ server.listen(PORT, HOST, () => {
   console.log('주식 대시보드: http://localhost:' + PORT);
   if (DEMO) console.log('※ 예시 데이터 모드(DEMO=1)입니다. 실제 시세가 아닙니다.');
   else if (!configured) console.log('※ 토스증권 Open API 키가 없습니다. .env.example 을 .env 로 복사해 키를 넣어 주세요.');
+  else getSearchIndex().then((idx) => console.log('종목 검색 목록 준비: ' + idx.items.length + '개'))
+    .catch((e) => console.error('[종목 검색 목록 실패]', e.message));
 });

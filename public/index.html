@@ -11,11 +11,15 @@
   <header class="top">
     <div class="top__inner">
       <h1 class="brand">주식 대시보드 <span class="badge badge--demo" id="demoBadge" hidden>예시 데이터</span></h1>
-      <div class="top__meta">
-        <span id="updatedAt" class="muted">-</span>
-        <label class="switch"><input type="checkbox" id="autoRefresh" checked> 자동 새로고침</label>
-        <button type="button" class="btn" id="refreshBtn">새로고침</button>
-      </div>
+      <form class="search" id="searchForm" autocomplete="off" role="search">
+        <div class="combo">
+          <svg class="search__icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13.5 13.5L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <input id="searchInput" type="search" placeholder="종목명·코드 검색 (예: 삼성전자, 애플, NVDA)" aria-label="종목 검색"
+            maxlength="40" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchList">
+          <ul class="combo__list" id="searchList" role="listbox" hidden></ul>
+        </div>
+      </form>
+      <span id="updatedAt" class="top__time muted" aria-live="off">-</span>
     </div>
   </header>
 
@@ -36,24 +40,7 @@
     </section>
 
     <div class="grid">
-      <section class="card" aria-labelledby="wlTitle">
-        <div class="card__head">
-          <h2 id="wlTitle">관심종목</h2>
-          <form class="addform" id="addForm" autocomplete="off">
-            <input id="addInput" type="text" placeholder="종목코드 (예: 005930, AAPL)" aria-label="추가할 종목코드" maxlength="12">
-            <button class="btn" type="submit">추가</button>
-          </form>
-        </div>
-        <div class="tablewrap">
-          <table class="table" id="watchTable">
-            <thead><tr><th scope="col">종목</th><th scope="col" class="num">현재가</th><th scope="col" class="num">전일 대비</th><th scope="col" class="num hide-sm">거래량</th><th scope="col"><span class="sr">삭제</span></th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p class="hint muted">행을 누르면 오른쪽에 차트가 나옵니다. 추가·삭제한 목록은 이 브라우저에 저장됩니다. <button type="button" class="linkbtn" id="resetList">기본 목록으로</button></p>
-      </section>
-
-      <section class="card card--chart" aria-labelledby="chartTitle">
+      <section class="card card--chart" id="chartCard" aria-labelledby="chartTitle">
         <div class="card__head">
           <div>
             <h2 id="chartTitle">-</h2>
@@ -66,6 +53,10 @@
             <button type="button" role="tab" data-p="6M">6개월</button>
             <button type="button" role="tab" data-p="1Y">1년</button>
           </div>
+          <button type="button" class="btn btn--detail" id="detailOpen" aria-haspopup="dialog">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v14h14" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 7v6M11 5v8M15 9v4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+            상세 차트
+          </button>
         </div>
         <div class="chart" id="chart"></div>
         <dl class="stats" id="chartStats"></dl>
@@ -102,10 +93,42 @@
     </div>
   </main>
 
+  <dialog class="detail" id="detail" aria-labelledby="detailTitle">
+    <div class="detail__head">
+      <div>
+        <h2 id="detailTitle">-</h2>
+        <div class="quote" id="detailQuote"></div>
+      </div>
+      <button type="button" class="btn" id="detailClose">닫기 <span aria-hidden="true">✕</span></button>
+    </div>
+    <div class="detail__tools">
+      <div class="seg seg--sm" id="tfTabs" role="tablist" aria-label="봉 단위">
+        <button type="button" role="tab" data-tf="1m">1분</button>
+        <button type="button" role="tab" data-tf="5m">5분</button>
+        <button type="button" role="tab" data-tf="15m">15분</button>
+        <button type="button" role="tab" data-tf="60m">60분</button>
+        <button type="button" role="tab" data-tf="1d">일</button>
+        <button type="button" role="tab" data-tf="1w">주</button>
+        <button type="button" role="tab" data-tf="1mo">월</button>
+      </div>
+      <div class="ma" id="maToggles" role="group" aria-label="보조지표"></div>
+    </div>
+    <div class="detail__legend" id="detailLegend" aria-live="off"></div>
+    <div class="detail__body">
+      <div class="detail__chart" id="detailChart"></div>
+      <div class="detail__msg" id="detailMsg" hidden></div>
+    </div>
+    <p class="detail__hint muted">휠로 확대·축소, 드래그로 기간 이동. 왼쪽 끝으로 가면 과거 데이터를 더 불러옵니다. Esc로 닫기.</p>
+  </dialog>
+
   <footer class="foot muted">
-    시세 출처: 토스증권 Open API. 정보 제공용 화면이며 투자 권유가 아닙니다. 실제 거래 화면의 값과 차이가 있을 수 있습니다.
+    시세 출처: 토스증권 Open API. 정보 제공용 화면이며 투자 권유가 아닙니다. 실제 거래 화면의 값과 차이가 있을 수 있습니다.<br>
+    상세 차트: <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> Lightweight Charts™ — Copyright © TradingView, Inc. (Apache License 2.0)
   </footer>
 
+  <script src="vendor/lightweight-charts/lightweight-charts.standalone.production.js"></script>
+  <script src="indicators.js"></script>
+  <script src="detail.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

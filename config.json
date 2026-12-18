@@ -1,8 +1,9 @@
 {
   "port": 4300,
   "refreshSeconds": 10,
-  "watchlist": ["005930", "000660", "005380", "035420", "373220", "AAPL", "NVDA"],
+  "defaultSymbol": "005930",
   "indices": ["KOSPI", "KOSDAQ"],
+  "searchMarkets": ["KOSPI", "KOSDAQ", "NASDAQ"],
   "indexNames": { "KOSPI": "코스피", "KOSDAQ": "코스닥" },
   "rankingTypes": [
     { "type": "MARKET_TRADING_AMOUNT", "label": "거래대금" },

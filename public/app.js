@@ -1,10 +1,9 @@
 (function () {
   'use strict';
 
-  var LS_KEY = 'stock-dashboard:watchlist';
+  var LS_KEY = 'stock-dashboard:selected';
   var state = {
     status: null,
-    list: [],
     selected: null,
     period: '3M',
     rankType: null,
@@ -66,41 +65,19 @@
       esc(err.code === 'not-configured' ? '키를 넣으면 표시됩니다.' : err.message) + '</td></tr>';
   }
 
-  /* ---------- 관심종목 ---------- */
-  function loadList() {
-    try {
-      var saved = JSON.parse(localStorage.getItem(LS_KEY));
-      if (Array.isArray(saved) && saved.length) return saved;
-    } catch (e) { /* 무시 */ }
-    return state.status.watchlist.slice();
-  }
-  function saveList() { localStorage.setItem(LS_KEY, JSON.stringify(state.list)); }
-
-  function renderWatch(rows) {
-    var tbody = $('watchTable').tBodies[0];
-    if (!rows.length) { tbody.innerHTML = '<tr><td class="empty" colspan="5">관심종목이 없습니다. 위에서 추가해 주세요.</td></tr>'; return; }
-    tbody.innerHTML = rows.map(function (q) {
-      var c = dirClass(q.change);
-      return '<tr tabindex="0" data-s="' + esc(q.symbol) + '" aria-selected="' + (q.symbol === state.selected) + '">' +
-        '<td><span class="name">' + esc(q.name) + '</span><span class="code">' + esc(q.symbol) + '</span></td>' +
-        '<td class="num">' + price(q.lastPrice, q.currency) + '</td>' +
-        '<td class="num ' + c + '">' + arrow(q.change) + ' ' + (q.change == null ? '-' : num(Math.abs(q.change), q.currency === 'USD' ? 2 : 0)) +
-          '<br><small>' + pct(q.changeRate) + '</small></td>' +
-        '<td class="num hide-sm">' + bigCount(q.volume) + '</td>' +
-        '<td><button type="button" class="del" data-del="' + esc(q.symbol) + '" aria-label="' + esc(q.name) + ' 삭제">×</button></td>' +
-        '</tr>';
-    }).join('');
-  }
-
-  function loadWatch() {
-    if (!state.list.length) { renderWatch([]); return Promise.resolve(); }
-    return api('/api/watchlist?symbols=' + encodeURIComponent(state.list.join(',')))
+  /* ---------- 선택 종목 시세 ---------- */
+  function loadQuote() {
+    var sym = state.selected;
+    if (!sym) return Promise.resolve();
+    return api('/api/quotes?symbols=' + encodeURIComponent(sym))
       .then(function (rows) {
         rows.forEach(function (q) { state.quotes[q.symbol] = q; });
-        renderWatch(rows);
-        renderQuote();
+        if (sym === state.selected) renderQuote();
       })
-      .catch(function (e) { errRow($('watchTable').tBodies[0], 5, e); });
+      .catch(function (e) {
+        if (sym !== state.selected) return;
+        $('chartQuote').innerHTML = '<span class="muted">' + esc(e.code === 'not-configured' ? '키를 넣으면 시세가 표시됩니다.' : e.message) + '</span>';
+      });
   }
 
   /* ---------- 차트 ---------- */
@@ -129,7 +106,7 @@
   function loadChart() {
     var sym = state.selected;
     var box = $('chart');
-    if (!sym) { box.innerHTML = '<div class="msg">관심종목을 선택해 주세요.</div>'; return; }
+    if (!sym) { box.innerHTML = '<div class="msg">위 검색창에서 종목을 찾아 주세요.</div>'; return; }
     var p = PERIODS[state.period];
     api('/api/candles?symbol=' + encodeURIComponent(sym) + '&interval=' + p.interval + '&count=' + p.count)
       .then(function (candles) {
@@ -249,7 +226,7 @@
         if (!r.items.length) { tbody.innerHTML = '<tr><td class="empty" colspan="5">집계된 데이터가 없습니다.</td></tr>'; }
         else {
           tbody.innerHTML = r.items.map(function (x) {
-            return '<tr tabindex="0" data-s="' + esc(x.symbol) + '" title="눌러서 관심종목에 추가">' +
+            return '<tr tabindex="0" data-s="' + esc(x.symbol) + '" title="눌러서 차트 보기">' +
               '<td class="muted">' + x.rank + '</td>' +
               '<td><span class="name">' + esc(x.name) + '</span><span class="code">' + esc(x.symbol) + '</span></td>' +
               '<td class="num">' + price(x.lastPrice, x.currency) + '</td>' +
@@ -257,7 +234,7 @@
               '<td class="num hide-sm">' + (x.currency === 'USD' ? '$' + bigCount(x.tradingAmount) : bigKRW(x.tradingAmount)) + '</td></tr>';
           }).join('');
         }
-        $('rankedAt').textContent = (r.rankedAt ? timeText(r.rankedAt) + ' 기준. ' : '') + '행을 누르면 관심종목에 추가됩니다.';
+        $('rankedAt').textContent = (r.rankedAt ? timeText(r.rankedAt) + ' 기준. ' : '') + '행을 누르면 위 차트에서 볼 수 있습니다.';
       })
       .catch(function (e) { errRow(tbody, 5, e); $('rankedAt').textContent = ''; });
   }
@@ -281,7 +258,7 @@
       tbody.innerHTML = h.items.map(function (it) {
         var r = Number(it.profitLoss.rate);
         var d = it.currency === 'USD' ? 2 : 0;
-        return '<tr><td><span class="name">' + esc(it.name) + '</span><span class="code">' + esc(it.symbol) + '</span>' +
+        return '<tr tabindex="0" data-s="' + esc(it.symbol) + '" title="눌러서 차트 보기"><td><span class="name">' + esc(it.name) + '</span><span class="code">' + esc(it.symbol) + '</span>' +
           '<br><small class="muted">평균 ' + price(Number(it.averagePurchasePrice), it.currency) + '</small></td>' +
           '<td class="num">' + Number(it.quantity).toLocaleString('ko-KR', { maximumFractionDigits: 6 }) + '</td>' +
           '<td class="num">' + price(Number(it.marketValue.amount), it.currency) + '</td>' +
@@ -295,7 +272,7 @@
 
   /* ---------- 새로고침 ---------- */
   function refreshAll(withChart) {
-    var jobs = [loadWatch(), loadIndices(), loadFx(), loadRank(), loadHold()];
+    var jobs = [loadQuote(), loadIndices(), loadFx(), loadRank(), loadHold()];
     if (withChart) loadChart();
     return Promise.all(jobs).then(function () {
       $('updatedAt').textContent = new Date().toLocaleTimeString('ko-KR') + ' 갱신';
@@ -303,7 +280,7 @@
   }
   function schedule() {
     clearInterval(state.timer);
-    if ($('autoRefresh').checked && state.status.configured) {
+    if (state.status.configured) {
       state.timer = setInterval(function () {
         if (document.hidden) return;
         refreshAll(state.period === '1D');
@@ -312,51 +289,103 @@
   }
 
   /* ---------- 이벤트 ---------- */
-  function select(sym) {
+  function select(sym, scroll) {
+    sym = (sym || '').trim().toUpperCase();
+    if (!/^[A-Z0-9.\-]{1,12}$/.test(sym)) return;
     state.selected = sym;
-    Array.prototype.forEach.call($('watchTable').tBodies[0].rows, function (tr) {
-      tr.setAttribute('aria-selected', String(tr.dataset.s === sym));
-    });
+    try { localStorage.setItem(LS_KEY, sym); } catch (e) { /* 무시 */ }
     renderQuote();
+    loadQuote();
     loadChart();
+    if (scroll) $('chartCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function bind() {
-    $('watchTable').addEventListener('click', function (ev) {
-      var del = ev.target.closest('[data-del]');
-      if (del) {
-        state.list = state.list.filter(function (s) { return s !== del.dataset.del; });
-        saveList();
-        if (state.selected === del.dataset.del) state.selected = state.list[0] || null;
-        loadWatch().then(function () { select(state.selected); });
-        return;
-      }
-      var tr = ev.target.closest('tr[data-s]');
-      if (tr) select(tr.dataset.s);
-    });
-    $('watchTable').addEventListener('keydown', function (ev) {
-      var tr = ev.target.closest('tr[data-s]');
-      if (tr && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); select(tr.dataset.s); }
-    });
+    /* 종목 검색 자동완성 */
+    var input = $('searchInput'), listEl = $('searchList');
+    var results = [], active = -1, searchTimer = null, searchSeq = 0;
+    var MARKET_KO = { KOSPI: '코스피', KOSDAQ: '코스닥', NASDAQ: '나스닥', NYSE: '뉴욕', AMEX: '아멕스' };
 
-    function addSymbol(sym) {
-      sym = (sym || '').trim().toUpperCase();
-      if (!/^[A-Z0-9.\-]{1,12}$/.test(sym)) { alert('종목코드를 확인해 주세요. 예: 005930, AAPL'); return; }
-      if (state.list.indexOf(sym) === -1) { state.list.push(sym); saveList(); }
-      loadWatch().then(function () { select(sym); });
+    function closeList() {
+      listEl.hidden = true; listEl.innerHTML = ''; results = []; active = -1;
+      input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant');
     }
-    $('addForm').addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      addSymbol($('addInput').value);
-      $('addInput').value = '';
+    function highlight(name, q) {
+      var i = name.toLowerCase().indexOf(q.toLowerCase());
+      if (!q || i < 0) return esc(name);
+      return esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + q.length)) + '</mark>' + esc(name.slice(i + q.length));
+    }
+    function renderResults(q) {
+      if (!results.length) {
+        listEl.innerHTML = '<li class="none" role="option" aria-disabled="true">검색 결과가 없습니다.</li>';
+      } else {
+        listEl.innerHTML = results.map(function (r, i) {
+          var current = r.symbol === state.selected;
+          return '<li role="option" id="opt' + i + '" data-i="' + i + '" aria-selected="' + (i === active) + '">' +
+            '<span class="nm">' + highlight(r.name, q) + '</span>' +
+            '<span class="sym">' + esc(r.symbol) + '</span>' +
+            '<span class="mk">' + esc(MARKET_KO[r.market] || r.market) + '</span>' +
+            (current ? '<span class="added">보는 중</span>' : '') + '</li>';
+        }).join('');
+      }
+      listEl.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      if (active >= 0) input.setAttribute('aria-activedescendant', 'opt' + active);
+      else input.removeAttribute('aria-activedescendant');
+    }
+    function runSearch() {
+      var q = input.value.trim();
+      var seq = ++searchSeq;
+      if (!q) { closeList(); return; }
+      api('/api/search?q=' + encodeURIComponent(q)).then(function (list) {
+        if (seq !== searchSeq) return; // 늦게 온 이전 검색 결과는 버림
+        results = list; active = list.length ? 0 : -1;
+        renderResults(q);
+      }).catch(function (e) {
+        if (seq !== searchSeq) return;
+        listEl.innerHTML = '<li class="none" role="option" aria-disabled="true">' + esc(e.message) + '</li>';
+        listEl.hidden = false;
+      });
+    }
+    function pick(i) {
+      var r = results[i];
+      if (!r) return;
+      input.value = '';
+      closeList();
+      input.blur();
+      select(r.symbol, true);
+    }
+    input.addEventListener('input', function () {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(runSearch, 180);
     });
-    $('resetList').addEventListener('click', function () {
-      localStorage.removeItem(LS_KEY);
-      state.list = state.status.watchlist.slice();
-      state.selected = state.list[0] || null;
-      loadWatch().then(function () { select(state.selected); });
+    input.addEventListener('keydown', function (ev) {
+      if (listEl.hidden || !results.length) { if (ev.key === 'Escape') closeList(); return; }
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); active = (active + 1) % results.length; renderResults(input.value.trim()); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); active = (active - 1 + results.length) % results.length; renderResults(input.value.trim()); }
+      else if (ev.key === 'Escape') { closeList(); }
+      var el = listEl.querySelector('[aria-selected="true"]');
+      if (el) el.scrollIntoView({ block: 'nearest' });
     });
+    listEl.addEventListener('mousedown', function (ev) {
+      var li = ev.target.closest('li[data-i]');
+      if (li) { ev.preventDefault(); pick(Number(li.dataset.i)); }
+    });
+    input.addEventListener('blur', function () { setTimeout(closeList, 100); });
 
+    $('searchForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      clearTimeout(searchTimer);
+      if (!listEl.hidden && results.length) { pick(active >= 0 ? active : 0); return; }
+      var q = input.value.trim();
+      if (!q) return;
+      // 목록이 아직 안 떴으면 검색해서 첫 결과를 보여 주고, 없으면 코드로 바로 조회
+      api('/api/search?q=' + encodeURIComponent(q) + '&limit=1').then(function (list) {
+        if (list.length) { input.value = ''; closeList(); select(list[0].symbol, true); }
+        else if (/^[A-Za-z0-9.\-]{1,12}$/.test(q)) { input.value = ''; closeList(); select(q, true); }
+        else { results = []; renderResults(q); }
+      }).catch(function (e) { alert(e.message); });
+    });
     $('periods').addEventListener('click', function (ev) {
       var b = ev.target.closest('button[data-p]');
       if (!b) return;
@@ -379,17 +408,22 @@
       Array.prototype.forEach.call(this.children, function (x) { x.setAttribute('aria-selected', String(x === b)); });
       loadRank();
     });
-    $('rankTable').addEventListener('click', function (ev) {
-      var tr = ev.target.closest('tr[data-s]');
-      if (tr) addSymbol(tr.dataset.s);
-    });
-    $('rankTable').addEventListener('keydown', function (ev) {
-      var tr = ev.target.closest('tr[data-s]');
-      if (tr && ev.key === 'Enter') addSymbol(tr.dataset.s);
+    $('detailOpen').addEventListener('click', function () {
+      var q = state.quotes[state.selected] || {};
+      window.StockDetail.open({ symbol: state.selected, name: q.name, currency: q.currency });
     });
 
-    $('refreshBtn').addEventListener('click', function () { refreshAll(true); });
-    $('autoRefresh').addEventListener('change', schedule);
+    // 랭킹·보유자산 행을 누르면 위 차트에 그 종목 표시
+    ['rankTable', 'holdTable'].forEach(function (id) {
+      $(id).addEventListener('click', function (ev) {
+        var tr = ev.target.closest('tr[data-s]');
+        if (tr) select(tr.dataset.s, true);
+      });
+      $(id).addEventListener('keydown', function (ev) {
+        var tr = ev.target.closest('tr[data-s]');
+        if (tr && ev.key === 'Enter') select(tr.dataset.s, true);
+      });
+    });
 
     var rt;
     window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(loadChart, 200); });
@@ -404,8 +438,9 @@
     $('rankTypes').innerHTML = s.rankingTypes.map(function (t, i) {
       return '<button type="button" data-t="' + esc(t.type) + '" aria-selected="' + (i === 0) + '">' + esc(t.label) + '</button>';
     }).join('');
-    state.list = loadList();
-    state.selected = state.list[0] || null;
+    var saved = null;
+    try { saved = localStorage.getItem(LS_KEY); } catch (e) { /* 무시 */ }
+    state.selected = saved || s.defaultSymbol || '005930';
     bind();
     renderQuote();
     refreshAll(true);
